@@ -110,9 +110,9 @@ platform to its hexdump0815 flavor:
 | `rockchip-gru` | cbg | `ARM64_EXTERNAL_REPO_URL_GENERIC` → linux-mainline-and-mali-generic-stable-kernel |
 | `qcom-trogdor` | cbq | `ARM64_EXTERNAL_REPO_URL_GENERIC` → linux-mainline-and-mali-generic-stable-kernel |
 
-The tree is cloned from `ARM64_EXTERNAL_REPO_BRANCH` (e.g. `lts-v6.18`), and
-`ARM64_KERNEL_CONFIG_OPTIONS_URL` (kernel-config-options) alongside it, all
-set in `configs/kernel_versions.conf`.
+The tree and `ARM64_KERNEL_CONFIG_OPTIONS_URL` (kernel-config-options) are
+both cloned from `ARM64_EXTERNAL_REPO_BRANCH` (e.g. `lts-v6.18`), all set in
+`configs/kernel_versions.conf`.
 
 Layer order (mirrors hexdump0815's readme.<flavor> recipe):
 

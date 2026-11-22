@@ -399,9 +399,22 @@ jobs:
             echo "ARM64_KCO_DIR=" >> "$GITHUB_ENV"
             exit 0
           fi
+          # Same branch as the kernel trees (ARM64_EXTERNAL_REPO_BRANCH, e.g.
+          # lts-v6.18). main tracks newer kernels, so fail rather than fall back.
+          KCO_BRANCH=$(grep "^ARM64_EXTERNAL_REPO_BRANCH=" configs/kernel_versions.conf \
+                       | cut -d= -f2-)
+          if [[ -z "$KCO_BRANCH" ]]; then
+            echo "ERROR: ARM64_EXTERNAL_REPO_BRANCH not set in configs/kernel_versions.conf"
+            exit 1
+          fi
+          if ! git ls-remote --exit-code --heads "$KCO_URL" "$KCO_BRANCH" >/dev/null 2>&1; then
+            echo "ERROR: branch '$KCO_BRANCH' not found in $KCO_URL"
+            exit 1
+          fi
           KCO_DIR="/var/tmp/arm64-kco-src"
-          echo "Cloning $KCO_URL ..."
-          git clone --depth=1 "$KCO_URL" "$KCO_DIR"
+          echo "Cloning $KCO_URL (branch $KCO_BRANCH) ..."
+          git clone --depth=1 --branch "$KCO_BRANCH" "$KCO_URL" "$KCO_DIR"
+          echo "kernel-config-options at: $(git -C "$KCO_DIR" rev-parse HEAD)"
           echo "ARM64_KCO_DIR=${KCO_DIR}" >> "$GITHUB_ENV"
 
           # Find the versioned patch dir for soc-glob flavors: misc.<flavor>/patches/v<series>
