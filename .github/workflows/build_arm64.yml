@@ -570,6 +570,10 @@ jobs:
       # (.config.hexdump-stage, saved by merge_kernel_config_arm64.sh before
       # our platform/fixes/device layers) with the config hexdump shipped
       # for this flavor (config.<flavor>-<series>.* in the tree).
+      # hexdump's config is for an older point release (e.g. 6.18.34), so it
+      # is first run through olddefconfig on this kernel source: options
+      # added or reselected by the point release then cancel out, and only
+      # real recipe differences remain.
       # Warning only - the main safety net for boards we cannot boot-test.
       # Toolchain options (e.g. CONFIG_RELR) are ignored.
       # --------------------------------------------------------
@@ -583,13 +587,19 @@ jobs:
             echo "::warning::no config.${ARM64_FLAVOR}-${KERNEL_SERIES}.* in hexdump tree - skipping comparison"
             exit 0
           fi
-          echo "Reference: $(basename "$REF")"
-          STAGE="/var/tmp/kernel-build/linux-${KERNEL_FULL}/.config.hexdump-stage"
+          KSRC="/var/tmp/kernel-build/linux-${KERNEL_FULL}"
+          STAGE="${KSRC}/.config.hexdump-stage"
           if [[ ! -f "$STAGE" ]]; then
             echo "::warning::$STAGE not found - skipping comparison"
             exit 0
           fi
-          python3 - "$STAGE" "$REF" "${ARM64_FLAVOR}" <<'PY'
+          # Bring the reference up to this kernel version. KCONFIG_CONFIG
+          # points kconfig at a copy, so the build's own .config is untouched.
+          NORM=$(mktemp -d)/config.reference
+          cp "$REF" "$NORM"
+          ( cd "$KSRC" && KCONFIG_CONFIG="$NORM" make -s ARCH=arm64 olddefconfig >/dev/null )
+          echo "Reference: $(basename "$REF"), updated to linux-${KERNEL_FULL} with olddefconfig"
+          python3 - "$STAGE" "$NORM" "${ARM64_FLAVOR}" <<'PY'
           import re, sys
           def load(p):
               d = {}
