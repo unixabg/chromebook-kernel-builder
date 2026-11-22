@@ -110,9 +110,14 @@ platform to its hexdump0815 flavor:
 | `rockchip-gru` | cbg | `ARM64_EXTERNAL_REPO_URL_GENERIC` → linux-mainline-and-mali-generic-stable-kernel |
 | `qcom-trogdor` | cbq | `ARM64_EXTERNAL_REPO_URL_GENERIC` → linux-mainline-and-mali-generic-stable-kernel |
 
-The tree and `ARM64_KERNEL_CONFIG_OPTIONS_URL` (kernel-config-options) are
-both cloned from `ARM64_EXTERNAL_REPO_BRANCH` (e.g. `lts-v6.18`), all set in
+The tree, `ARM64_KERNEL_CONFIG_OPTIONS_URL` (kernel-config-options) and
+`ARM64_KERNEL_EXTRA_PATCHES_URL` (kernel-extra-patches) are all cloned from
+`ARM64_EXTERNAL_REPO_BRANCH` (e.g. `lts-v6.18`), set in
 `configs/kernel_versions.conf`.
+
+Patches are applied in readme order: the tree patches, then the
+kernel-extra-patches each flavor lists (log-spam fixes and the kernel
+version fix), then any local `patches/<patch_dir>/`.
 
 Layer order (mirrors hexdump0815's readme.<flavor> recipe):
 
@@ -572,7 +577,7 @@ a new prefix adds its DTBs to the family kernel. The fourth field names a
 
 | File | What to do |
 |---|---|
-| `configs/arm64_flavors.conf` | Map the platform to its hexdump0815 flavor, tree, kernel-config-options fragment and tree patches, copied from `readme.<flavor>` on the lts branch |
+| `configs/arm64_flavors.conf` | Map the platform to its hexdump0815 flavor, tree, kernel-config-options fragment, tree patches and kernel-extra-patches, copied from `readme.<flavor>` on the lts branch |
 | `configs/kernel_versions.conf` | Add `ARM64_EXTERNAL_REPO_URL_<REPO_KEY>` if the flavor lives in a tree not listed yet |
 | `configs/cmdline/<platform>.cmdline` | Required — the build fails without it. hexdump's is in `misc.<flavor>/misc/cmdline` |
 

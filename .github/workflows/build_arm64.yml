@@ -344,12 +344,18 @@ jobs:
             echo "ERROR: platform '$PLATFORM' not found in configs/arm64_flavors.conf"
             exit 1
           fi
-          IFS='|' read -r _ FLAVOR PLATFORM_KEY KCO_PLATFORM TREE_PATCHES <<< "$FLAVOR_ROW"
+          IFS='|' read -r _ FLAVOR PLATFORM_KEY KCO_PLATFORM TREE_PATCHES EXTRA_PATCHES <<< "$FLAVOR_ROW"
           echo "Platform $PLATFORM -> flavor $FLAVOR, tree $PLATFORM_KEY, kco fragment $KCO_PLATFORM, tree patches $TREE_PATCHES"
+          echo "  extra patches: ${EXTRA_PATCHES:-<unset>}"
+          if [[ -z "$EXTRA_PATCHES" ]]; then
+            echo "ERROR: EXTRA_PATCHES column missing for $PLATFORM in configs/arm64_flavors.conf (use none)"
+            exit 1
+          fi
           {
             echo "ARM64_FLAVOR=${FLAVOR}"
             echo "ARM64_KCO_PLATFORM=${KCO_PLATFORM}"
             echo "ARM64_TREE_PATCHES=${TREE_PATCHES}"
+            echo "ARM64_EXTRA_PATCHES=${EXTRA_PATCHES}"
           } >> "$GITHUB_ENV"
           EXT_URL=$(grep "^ARM64_EXTERNAL_REPO_URL_${PLATFORM_KEY}=" configs/kernel_versions.conf \
                     | cut -d= -f2-)
@@ -388,7 +394,7 @@ jobs:
       # by hexdump's pipeline: chromebooks-aarch64.cfg, mediatek.cfg,
       # docker-options.cfg, additional-options-generic.cfg, etc.
       # --------------------------------------------------------
-      - name: Clone kernel-config-options
+      - name: Clone kernel-config-options and kernel-extra-patches
         env:
           KERNEL_SERIES: ${{ needs.resolve-version.outputs.kernel_series }}
         run: |
@@ -416,6 +422,25 @@ jobs:
           git clone --depth=1 --branch "$KCO_BRANCH" "$KCO_URL" "$KCO_DIR"
           echo "kernel-config-options at: $(git -C "$KCO_DIR" rev-parse HEAD)"
           echo "ARM64_KCO_DIR=${KCO_DIR}" >> "$GITHUB_ENV"
+
+          # kernel-extra-patches: same branch; only needed if the flavor lists any
+          if [[ "${ARM64_EXTRA_PATCHES:-none}" != "none" ]]; then
+            KEP_URL=$(grep "^ARM64_KERNEL_EXTRA_PATCHES_URL=" configs/kernel_versions.conf \
+                      | cut -d= -f2-)
+            if [[ -z "$KEP_URL" ]]; then
+              echo "ERROR: ARM64_KERNEL_EXTRA_PATCHES_URL not set in configs/kernel_versions.conf"
+              exit 1
+            fi
+            if ! git ls-remote --exit-code --heads "$KEP_URL" "$KCO_BRANCH" >/dev/null 2>&1; then
+              echo "ERROR: branch '$KCO_BRANCH' not found in $KEP_URL"
+              exit 1
+            fi
+            KEP_DIR="/var/tmp/arm64-kep-src"
+            echo "Cloning $KEP_URL (branch $KCO_BRANCH) ..."
+            git clone --depth=1 --branch "$KCO_BRANCH" "$KEP_URL" "$KEP_DIR"
+            echo "kernel-extra-patches at: $(git -C "$KEP_DIR" rev-parse HEAD)"
+            echo "ARM64_KEP_DIR=${KEP_DIR}" >> "$GITHUB_ENV"
+          fi
 
           # Find the versioned patch dir for soc-glob flavors: misc.<flavor>/patches/v<series>
           # NOTE: uses ARM64_EXT_DIR exported by the previous step via GITHUB_ENV
@@ -534,6 +559,18 @@ jobs:
             fi
           elif [[ "${ARM64_TREE_PATCHES:-}" == "soc-glob" ]]; then
             echo "No external patch source configured for ${{ matrix.platform }}"
+          fi
+
+          # 1c. kernel-extra-patches listed for the flavor in configs/arm64_flavors.conf,
+          #     after the tree patches as in readme.<flavor>
+          if [[ "${ARM64_EXTRA_PATCHES:-none}" != "none" ]]; then
+            IFS=',' read -ra extra <<< "$ARM64_EXTRA_PATCHES"
+            echo "==> ${#extra[@]} patch(es) from kernel-extra-patches..."
+            for name in "${extra[@]}"; do
+              p="${ARM64_KEP_DIR}/${name}"
+              [[ -f "$p" ]] || { echo "ERROR: kernel-extra-patches file not found: $name"; exit 1; }
+              apply_patch "$p"
+            done
           fi
 
           # 2. Local contributor patches
