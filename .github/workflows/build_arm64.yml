@@ -24,6 +24,14 @@ on:
         description: 'Build only this codename (e.g. esche), leave blank for all arm64'
         required: false
         default: ''
+      tree_branch:
+        description: 'hexdump0815 kernel tree branch override (e.g. v7.3-wip), leave blank to use ARM64_EXTERNAL_REPO_BRANCH'
+        required: false
+        default: ''
+      support_branch:
+        description: 'kernel-config-options / kernel-extra-patches branch override (e.g. main), leave blank to use the tree branch'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -337,18 +345,25 @@ jobs:
         env:
           KERNEL_SERIES: ${{ needs.resolve-version.outputs.kernel_series }}
           PLATFORM:      ${{ matrix.platform }}
+          TREE_BRANCH_OVERRIDE: ${{ github.event.inputs.tree_branch }}
         run: |
-          # Look the platform up in configs/arm64_flavors.conf
-          FLAVOR_ROW=$(grep -v '^\s*#' configs/arm64_flavors.conf | grep "^${PLATFORM}|" || true)
+          # Look the platform up in the flavor map. A series-specific map
+          # (configs/arm64_flavors-<series>.conf, e.g. -7.3) replaces the
+          # default one when present, for recipes that differ by series.
+          FLAVOR_MAP="configs/arm64_flavors.conf"
+          [[ -f "configs/arm64_flavors-${KERNEL_SERIES}.conf" ]] && \
+            FLAVOR_MAP="configs/arm64_flavors-${KERNEL_SERIES}.conf"
+          echo "Flavor map: $FLAVOR_MAP"
+          FLAVOR_ROW=$(grep -v '^\s*#' "$FLAVOR_MAP" | grep "^${PLATFORM}|" || true)
           if [[ -z "$FLAVOR_ROW" ]]; then
-            echo "ERROR: platform '$PLATFORM' not found in configs/arm64_flavors.conf"
+            echo "ERROR: platform '$PLATFORM' not found in $FLAVOR_MAP"
             exit 1
           fi
           IFS='|' read -r _ FLAVOR PLATFORM_KEY KCO_PLATFORM TREE_PATCHES EXTRA_PATCHES <<< "$FLAVOR_ROW"
           echo "Platform $PLATFORM -> flavor $FLAVOR, tree $PLATFORM_KEY, kco fragment $KCO_PLATFORM, tree patches $TREE_PATCHES"
           echo "  extra patches: ${EXTRA_PATCHES:-<unset>}"
           if [[ -z "$EXTRA_PATCHES" ]]; then
-            echo "ERROR: EXTRA_PATCHES column missing for $PLATFORM in configs/arm64_flavors.conf (use none)"
+            echo "ERROR: EXTRA_PATCHES column missing for $PLATFORM in $FLAVOR_MAP (use none)"
             exit 1
           fi
           {
@@ -370,6 +385,10 @@ jobs:
           # which may track a newer kernel than DEFAULT_SERIES_ARM64.
           EXT_BRANCH=$(grep "^ARM64_EXTERNAL_REPO_BRANCH=" configs/kernel_versions.conf \
                        | cut -d= -f2-)
+          if [[ -n "$TREE_BRANCH_OVERRIDE" ]]; then
+            echo "Tree branch override from run form: $TREE_BRANCH_OVERRIDE (config file: ${EXT_BRANCH:-<unset>})"
+            EXT_BRANCH="$TREE_BRANCH_OVERRIDE"
+          fi
           if [[ -z "$EXT_BRANCH" ]]; then
             echo "ERROR: ARM64_EXTERNAL_REPO_BRANCH not set in configs/kernel_versions.conf"
             exit 1
@@ -397,6 +416,8 @@ jobs:
       - name: Clone kernel-config-options and kernel-extra-patches
         env:
           KERNEL_SERIES: ${{ needs.resolve-version.outputs.kernel_series }}
+          TREE_BRANCH_OVERRIDE:    ${{ github.event.inputs.tree_branch }}
+          SUPPORT_BRANCH_OVERRIDE: ${{ github.event.inputs.support_branch }}
         run: |
           KCO_URL=$(grep "^ARM64_KERNEL_CONFIG_OPTIONS_URL=" configs/kernel_versions.conf \
                     | cut -d= -f2-)
@@ -407,14 +428,23 @@ jobs:
           fi
           # Same branch as the kernel trees (ARM64_EXTERNAL_REPO_BRANCH, e.g.
           # lts-v6.18). main tracks newer kernels, so fail rather than fall back.
+          # Run form: support_branch, else tree_branch, overrides the file.
           KCO_BRANCH=$(grep "^ARM64_EXTERNAL_REPO_BRANCH=" configs/kernel_versions.conf \
                        | cut -d= -f2-)
+          if [[ -n "$SUPPORT_BRANCH_OVERRIDE" ]]; then
+            echo "Support branch override from run form: $SUPPORT_BRANCH_OVERRIDE"
+            KCO_BRANCH="$SUPPORT_BRANCH_OVERRIDE"
+          elif [[ -n "$TREE_BRANCH_OVERRIDE" ]]; then
+            echo "Support branch follows tree branch override: $TREE_BRANCH_OVERRIDE"
+            KCO_BRANCH="$TREE_BRANCH_OVERRIDE"
+          fi
           if [[ -z "$KCO_BRANCH" ]]; then
             echo "ERROR: ARM64_EXTERNAL_REPO_BRANCH not set in configs/kernel_versions.conf"
             exit 1
           fi
           if ! git ls-remote --exit-code --heads "$KCO_URL" "$KCO_BRANCH" >/dev/null 2>&1; then
             echo "ERROR: branch '$KCO_BRANCH' not found in $KCO_URL"
+            echo "       (set support_branch on the run form, e.g. main, if it has no such branch)"
             exit 1
           fi
           KCO_DIR="/var/tmp/arm64-kco-src"
@@ -829,9 +859,23 @@ jobs:
 
       - name: Set release metadata
         id: release_meta
+        env:
+          OVERRIDES: ${{ github.event.inputs.kernel_version }}${{ github.event.inputs.tree_branch }}${{ github.event.inputs.support_branch }}
         run: |
           BRANCH="${{ github.ref_name }}"
-          if [[ "$BRANCH" == "main" ]]; then
+          if [[ -n "$OVERRIDES" ]]; then
+            # Built with run-form overrides (series or hexdump branches):
+            # never publish as latest, mark clearly as a test build.
+            if [[ "$BRANCH" == "main" ]]; then
+              echo "tag_prefix=test-" >> "$GITHUB_OUTPUT"
+              echo "name_prefix=[test] " >> "$GITHUB_OUTPUT"
+            else
+              echo "tag_prefix=${BRANCH}-test-" >> "$GITHUB_OUTPUT"
+              echo "name_prefix=[${BRANCH}] [test] " >> "$GITHUB_OUTPUT"
+            fi
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "make_latest=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$BRANCH" == "main" ]]; then
             echo "tag_prefix=" >> "$GITHUB_OUTPUT"
             echo "name_prefix=" >> "$GITHUB_OUTPUT"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"

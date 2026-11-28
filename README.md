@@ -119,6 +119,21 @@ Patches are applied in readme order: the tree patches, then the
 kernel-extra-patches each flavor lists (log-spam fixes and the kernel
 version fix), then any local `patches/<patch_dir>/`.
 
+**Test builds of another series from the run form.** Actions → Build ARM64
+Chromebook Kernels → Run workflow accepts overrides, so a newer hexdump0815
+series can be tried without changing the config files:
+
+| Field | Example | Overrides |
+|---|---|---|
+| `kernel_version` | `7.3` | `DEFAULT_SERIES_ARM64` |
+| `tree_branch` | `v7.3-wip` | `ARM64_EXTERNAL_REPO_BRANCH` for the kernel trees |
+| `support_branch` | `main` | branch of kernel-config-options and kernel-extra-patches (defaults to the tree branch) |
+
+If `configs/arm64_flavors-<series>.conf` exists (e.g. `arm64_flavors-7.3.conf`),
+it replaces `arm64_flavors.conf` for that series, for recipes that differ
+between series. Any run with an override is published as a `test-`
+prerelease and never as the latest release.
+
 Layer order (mirrors hexdump0815's readme.<flavor> recipe):
 
 ```
