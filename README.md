@@ -107,6 +107,7 @@ platform to its hexdump0815 flavor:
 | Platform | Flavor | hexdump0815 tree |
 |---|---|---|
 | `mediatek-mt81xx` | cbm | `ARM64_EXTERNAL_REPO_URL_MEDIATEK` → linux-mainline-mediatek-mt81xx-kernel |
+| `mediatek-mt8173` | cbo | `ARM64_EXTERNAL_REPO_URL_MEDIATEK` → linux-mainline-mediatek-mt81xx-kernel |
 | `rockchip-gru` | cbg | `ARM64_EXTERNAL_REPO_URL_GENERIC` → linux-mainline-and-mali-generic-stable-kernel |
 | `qcom-trogdor` | cbq | `ARM64_EXTERNAL_REPO_URL_GENERIC` → linux-mainline-and-mali-generic-stable-kernel |
 
@@ -215,6 +216,7 @@ chromebook-kernel-builder/
 │   │   └── mediatek-mt81xx.cfg          ← ARM64: placeholder (populate to override hexdump base)
 │   ├── cmdline/
 │   │   ├── mediatek-mt81xx.cmdline  ← Kernel cmdline for mt81xx family kpart
+│   │   ├── mediatek-mt8173.cmdline  ← Kernel cmdline for mt8173 (oak) family kpart
 │   │   ├── rockchip-gru.cmdline     ← Kernel cmdline for gru family kpart
 │   │   └── qcom-trogdor.cmdline     ← Kernel cmdline for trogdor family kpart
 │   ├── platform/
@@ -326,7 +328,7 @@ Builds run automatically every Sunday — x86_64 at 02:00 UTC, ARM64 at
 
 - **build.yml** — x86_64 Chromebooks, produces `.deb` packages
 - **build_arm64.yml** — ARM64 Chromebooks, one build per device family
-  (mt81xx, gru, trogdor), each producing a signed kpart tarball for velvet-os
+  (mt81xx, mt8173, gru, trogdor), each producing a signed kpart tarball for velvet-os
 
 ---
 
@@ -349,10 +351,10 @@ two depthcharge kernel partitions.
 | Family | Codename | Device | SoC | DTBs |
 |---|---|---|---|---|
 | mt81xx | esche | HP Chromebook 11MK G9 EE | MT8183 | mt8183-kukui-* |
-| mt81xx | oak | elm (Acer Chromebook R13) and hana boards | MT8173 | mt8173-elm, mt8173-elm-* |
 | mt81xx | corsola | corsola boards (untested) | MT8186 | mt8186-corsola-* |
 | mt81xx | asurada | hayato, spherion (untested) | MT8192 | mt8192-asurada-* |
 | mt81xx | cherry | dojo, tomato (untested) | MT8195 | mt8195-cherry-* |
+| mt8173 | oak | elm (Acer Chromebook R13) and hana boards (untested) | MT8173 | mt8173-elm, mt8173-elm-* |
 | gru | kevin | Samsung Chromebook Plus (untested) | RK3399 | rk3399-gru-* |
 | gru | bob | Asus Chromebook Flip C101PA (untested) | RK3399 | rk3399-gru-* |
 | gru | scarlet | RK3399 scarlet tablets (untested) | RK3399 | rk3399-gru-* |
