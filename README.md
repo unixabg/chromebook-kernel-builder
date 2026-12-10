@@ -329,6 +329,10 @@ Builds run automatically every Sunday — x86_64 at 02:00 UTC, ARM64 at
 - **build.yml** — x86_64 Chromebooks, produces `.deb` packages
 - **build_arm64.yml** — ARM64 Chromebooks, one build per device family
   (mt81xx, mt8173, gru, trogdor), each producing a signed kpart tarball for velvet-os
+- **cleanup_runs.yml** — weekly, deletes completed workflow runs older than
+  30 days (their artifacts have already expired). Run it by hand with
+  `dry_run` to see what it would delete. Releases are pruned separately by
+  the build workflows, which keep the newest 6 per architecture.
 
 ---
 

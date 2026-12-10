@@ -1,0 +1,72 @@
+name: Clean up old workflow runs
+
+# Releases are pruned by the build workflows themselves (newest 6 per arch).
+# Workflow runs are not: their artifacts expire after 30 days
+# (retention-days: 30), but the run entries stay listed forever. This deletes
+# completed runs older than KEEP_DAYS, for every workflow in the repo,
+# including its own. Releases are separate objects and are not affected.
+
+on:
+  # Sunday 06:00 UTC, after the weekly x86_64 (02:00) and arm64 (04:00) builds
+  schedule:
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+    inputs:
+      keep_days:
+        description: 'Delete completed runs older than this many days'
+        required: false
+        default: '30'
+      dry_run:
+        description: 'Only list what would be deleted'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    name: Delete old workflow runs
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Delete completed runs older than the cutoff
+        env:
+          GH_TOKEN:  ${{ github.token }}
+          REPO:      ${{ github.repository }}
+          KEEP_DAYS: ${{ github.event.inputs.keep_days || '30' }}
+          DRY_RUN:   ${{ github.event.inputs.dry_run || 'false' }}
+        run: |
+          if ! [[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] || (( KEEP_DAYS < 7 )); then
+            echo "ERROR: keep_days must be a number of at least 7 (got '$KEEP_DAYS')"
+            exit 1
+          fi
+          CUTOFF=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          echo "Deleting completed runs created before $CUTOFF (keep_days=$KEEP_DAYS, dry_run=$DRY_RUN)"
+
+          # Collect first, then delete: deleting while paging shifts the pages.
+          gh api --paginate \
+            "repos/$REPO/actions/runs?status=completed&created=<${CUTOFF}&per_page=100" \
+            -q '.workflow_runs[] | "\(.id)\t\(.created_at)\t\(.name)\t\(.conclusion)"' \
+            > runs.tsv
+          echo "Found $(wc -l < runs.tsv) run(s) to delete"
+
+          deleted=0 failed=0
+          while IFS=$'\t' read -r id created name conclusion; do
+            [[ -z "$id" ]] && continue
+            echo "  $created  $name  ($conclusion)  #$id"
+            [[ "$DRY_RUN" == "true" ]] && continue
+            if gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null 2>&1; then
+              deleted=$((deleted + 1))
+            else
+              failed=$((failed + 1))
+              echo "    WARN: could not delete run $id - continuing"
+            fi
+          done < runs.tsv
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run - nothing deleted"
+          else
+            echo "Deleted $deleted run(s), $failed failed"
+          fi
