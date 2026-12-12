@@ -1,9 +1,10 @@
 # Chromebook Custom Kernel Builder
 
-A layered kernel build system for x86_64 and ARM64 (aarch64) Chromebooks
-running any Debian-based Linux distribution. x86_64 builds are per-device;
-ARM64 builds are per device *family* — one kernel whose FIT image carries
-all family DTBs, with depthcharge selecting the right one at boot.
+A layered kernel build system for x86_64, ARM64 (aarch64) and 32-bit ARM
+(armhf) Chromebooks running any Debian-based Linux distribution. x86_64
+builds are per-device; ARM builds are per device *family* — one kernel
+whose FIT image carries all family DTBs, with depthcharge selecting the
+right one at boot.
 
 x86_64 builds are designed to work alongside
 [WeirdTreeThing/chromebook-linux-audio](https://github.com/WeirdTreeThing/chromebook-linux-audio)
@@ -200,6 +201,32 @@ lines) or the newest `config.<flavor>-*` from hexdump's tree.
 
 The ARM64 merge is handled by `scripts/merge_kernel_config_arm64.sh`.
 
+### ARMHF (32-bit ARM)
+
+`build_armhf.yml` builds hexdump0815's 32-bit Chromebook flavors, which he
+keeps on 6.12. They are cross-compiled on an x86_64 runner
+(`arm-linux-gnueabihf-gcc`). `configs/armhf_flavors.conf` holds each
+flavor's whole recipe (base config, fragments, tree patches,
+kernel-extra-patches and how the kpart is packed), copied from
+readme.<flavor>:
+
+| Platform | Flavor | Devices |
+|---|---|---|
+| `samsung-snow` | cbe | Exynos 5250: snow, spring |
+| `samsung-peach` | cbp | Exynos 5420/5800: peach-pit, peach-pi |
+| `rockchip-veyron` | cbr | RK3288 veyron boards |
+| `nvidia-nyan` | cbt | Tegra K1 nyan boards (big, blaze) |
+
+The generic tree (`ARM64_EXTERNAL_REPO_URL_GENERIC`), kernel-config-options
+and kernel-extra-patches are cloned from `ARMHF_EXTERNAL_REPO_BRANCH`
+(`lts-v6.12`); the series is `DEFAULT_SERIES_ARMHF` (both in
+`configs/kernel_versions.conf`). The run form has the same
+`kernel_version`, `tree_branch` and `support_branch` overrides as ARM64.
+The config merge is `scripts/merge_kernel_config_armhf.sh`, and each build
+compares its config with the one hexdump0815 shipped, as on ARM64.
+
+None of these kernels are boot-tested by this project yet.
+
 ---
 
 ## Directory Structure
@@ -210,6 +237,7 @@ chromebook-kernel-builder/
 │   ├── hardware_map.conf            ← Maps codename → platform + kernel version
 │   ├── kernel_versions.conf         ← Kernel series + external repo URLs
 │   ├── arm64_flavors.conf           ← ARM64: platform → hexdump0815 flavor, tree, patches
+│   ├── armhf_flavors.conf           ← ARMHF: platform → hexdump0815 flavor and full recipe
 │   ├── base/
 │   │   ├── chromebooks-x86_64.cfg       ← Layer 0: full curated x86_64 base config
 │   │   ├── arm64-common-fixes.cfg       ← ARM64: fixes for hexdump pipeline (PR candidates)
@@ -218,7 +246,8 @@ chromebook-kernel-builder/
 │   │   ├── mediatek-mt81xx.cmdline  ← Kernel cmdline for mt81xx family kpart
 │   │   ├── mediatek-mt8173.cmdline  ← Kernel cmdline for mt8173 (oak) family kpart
 │   │   ├── rockchip-gru.cmdline     ← Kernel cmdline for gru family kpart
-│   │   └── qcom-trogdor.cmdline     ← Kernel cmdline for trogdor family kpart
+│   │   ├── qcom-trogdor.cmdline     ← Kernel cmdline for trogdor family kpart
+│   │   └── samsung-snow.cmdline, …  ← ARMHF: one per family (snow, peach, veyron, nyan)
 │   ├── platform/
 │   │   ├── stoney-ridge.cfg             ← AMD Stoneyridge (TREEYA360/GRUNT)
 │   │   ├── amd-grunt.cfg                ← AMD GRUNT family
@@ -239,6 +268,7 @@ chromebook-kernel-builder/
 │   ├── build_kernel.sh              ← Main build orchestrator (x86_64)
 │   ├── merge_kernel_config.sh       ← Config layer merger + verification
 │   ├── merge_kernel_config_arm64.sh ← ARM64 config merger
+│   ├── merge_kernel_config_armhf.sh ← ARMHF config merger
 │   ├── install_apt_pin.sh           ← APT pinning to protect custom kernel
 │   └── add_device.sh                ← Helper: register a new board
 └── output/                          ← Built artifacts land here
@@ -303,6 +333,7 @@ no build — this prevents every commit from triggering a full kernel build.
 | `[build:all]` | Build all platforms, default kernel version |
 | `[build:stoney-ridge]` | Build one platform, default kernel version |
 | `[build:esche]` | Build the family containing that device (arm64) |
+| `[build:arm64]` / `[build:armhf]` | Build every family of that architecture |
 | `[build:all][kernel:6.12]` | Build all, resolve latest 6.12.x |
 | `[build:esche][kernel:6.12.80]` | Build one family, exact kernel version |
 | `[build:stoney-ridge][kernel:6.19.6]` | Build one platform, exact version |
@@ -310,6 +341,9 @@ no build — this prevents every commit from triggering a full kernel build.
 The `[kernel:x.y]` tag resolves the latest point release in that series.
 The `[kernel:x.y.z]` tag uses that exact version directly.
 Omitting `[kernel:]` uses the default series from `configs/kernel_versions.conf`.
+A `[kernel:]` tag applies to every workflow the push starts, so combine it
+with a platform or architecture tag rather than `[build:all]` when the
+architectures are on different series (armhf stays on 6.12).
 
 ### Manual trigger (workflow_dispatch)
 

@@ -1,0 +1,825 @@
+name: Build ARMHF (32-bit ARM) Chromebook Kernels
+
+on:
+  # Run weekly on Sunday at 05:00 UTC (after x86_64 at 02:00 and arm64 at 04:00)
+  schedule:
+    - cron: '0 5 * * 0'
+
+  # Run on push to main when commit message contains [build:armhf] or [build:all]
+  push:
+    branches: [ main, next ]
+
+  # Allow manual trigger with optional overrides
+  workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: 'Kernel series override (e.g. 6.12.120), leave blank to use DEFAULT_SERIES_ARMHF'
+        required: false
+        default: ''
+      platform_filter:
+        description: 'Build only this platform (e.g. rockchip-veyron), leave blank for all'
+        required: false
+        default: ''
+      codename_filter:
+        description: 'Build only this codename (e.g. veyron), leave blank for all armhf'
+        required: false
+        default: ''
+      tree_branch:
+        description: 'hexdump0815 kernel tree branch override (e.g. main), leave blank to use ARMHF_EXTERNAL_REPO_BRANCH'
+        required: false
+        default: ''
+      support_branch:
+        description: 'kernel-config-options / kernel-extra-patches branch override (e.g. main), leave blank to use the tree branch'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  # ============================================================
+  # Resolve the kernel version once, share across matrix jobs
+  # ============================================================
+  resolve-version:
+    name: Resolve kernel version
+    runs-on: ubuntu-24.04
+    outputs:
+      kernel_series: ${{ steps.resolve.outputs.kernel_series }}
+      kernel_full:   ${{ steps.resolve.outputs.kernel_full }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve kernel version
+        id: resolve
+        env:
+          COMMITS_JSON: ${{ toJson(github.event.commits) }}
+        run: |
+          # Priority order:
+          #   1. [kernel:x.y.z] or [kernel:x.y] tag in commit message
+          #   2. workflow_dispatch kernel_version input
+          #   3. DEFAULT_SERIES_ARMHF from kernel_versions.conf
+          KERNEL_TAG=""
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            KERNEL_TAG=$(echo "$COMMITS_JSON" | \
+              grep -oP '(?<=\[kernel:)[0-9]+\.[0-9]+(\.[0-9]+)?(?=\])' | head -1 || true)
+            [[ -n "$KERNEL_TAG" ]] && echo "Kernel override from commit tag: $KERNEL_TAG" || true
+          fi
+
+          if [[ -n "$KERNEL_TAG" ]]; then
+            SERIES="$KERNEL_TAG"
+          elif [[ -n "${{ github.event.inputs.kernel_version }}" ]]; then
+            SERIES="${{ github.event.inputs.kernel_version }}"
+          else
+            SERIES=$(grep "^DEFAULT_SERIES_ARMHF=" configs/kernel_versions.conf \
+                     | cut -d= -f2)
+          fi
+
+          if [[ -z "$SERIES" ]]; then
+            echo "ERROR: DEFAULT_SERIES_ARMHF not set in configs/kernel_versions.conf"
+            exit 1
+          fi
+
+          echo "Kernel series: $SERIES"
+          echo "kernel_series=$SERIES" >> "$GITHUB_OUTPUT"
+
+          FULL=$(curl -s --max-time 15 "https://www.kernel.org/releases.json" | \
+            grep -o '"version": *"[0-9]*\.[0-9]*\.[0-9]*"' | \
+            grep -o '"[0-9]*\.[0-9]*\.[0-9]*"' | \
+            tr -d '"' | \
+            grep "^${SERIES}\." | \
+            sort -t. -k1,1n -k2,2n -k3,3n | \
+            tail -1)
+
+          # If SERIES was a full version (e.g. 6.12.80), use it directly
+          if [[ -z "$FULL" && "$SERIES" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            FULL="$SERIES"
+            echo "Using exact version from tag: $FULL"
+          fi
+
+          if [[ -z "$FULL" ]]; then
+            echo "ERROR: Could not resolve latest ${SERIES}.x from kernel.org"
+            exit 1
+          fi
+          echo "Resolved: linux-$FULL"
+          echo "kernel_full=$FULL" >> "$GITHUB_OUTPUT"
+
+  # ============================================================
+  # Generate build matrix from hardware_map.conf (arch=armhf)
+  #
+  # hardware_map.conf format:
+  #   CODENAME|PLATFORM|KERNEL_SERIES|PATCH_DIR|ARCH|DTB_PREFIX|NOTES
+  #
+  # Field 5 (ARCH) must be "armhf" to be included here.
+  # x86_64 and arm64 entries are ignored.
+  # ============================================================
+  generate-matrix:
+    name: Generate build matrix
+    runs-on: ubuntu-24.04
+    needs: resolve-version
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+      skip:   ${{ steps.gen.outputs.skip }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check push trigger
+        id: push_check
+        env:
+          COMMITS_JSON: ${{ toJson(github.event.commits) }}
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            BUILD_TAG=$(echo "$COMMITS_JSON" | \
+              grep -oP '(?<=\[build:)[^\]]+' | head -1 || true)
+            KERNEL_TAG=$(echo "$COMMITS_JSON" | \
+              grep -oP '(?<=\[kernel:)[0-9]+\.[0-9]+(\.[0-9]+)?(?=\])' | head -1 || true)
+            echo "build_tag=${BUILD_TAG}"   >> "$GITHUB_OUTPUT"
+            echo "kernel_tag=${KERNEL_TAG}" >> "$GITHUB_OUTPUT"
+            [[ -n "$KERNEL_TAG" ]] && echo "Kernel tag found: $KERNEL_TAG" || true
+          else
+            echo "build_tag=all"  >> "$GITHUB_OUTPUT"
+            echo "kernel_tag="    >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate matrix from hardware_map.conf
+        id: gen
+        env:
+          BUILD_TAG:       ${{ steps.push_check.outputs.build_tag }}
+          PLATFORM_FILTER: ${{ github.event.inputs.platform_filter }}
+          CODENAME_FILTER: ${{ github.event.inputs.codename_filter }}
+          KERNEL_SERIES:   ${{ needs.resolve-version.outputs.kernel_series }}
+        run: |
+          # On push, require [build:armhf], [build:all], or [build:<platform>/<codename>] tag
+          if [[ "${{ github.event_name }}" == "push" && -z "$BUILD_TAG" ]]; then
+            echo "No [build:*] tag in commit message - skipping armhf build"
+            echo "skip=true"  >> "$GITHUB_OUTPUT"
+            echo "matrix={\"include\":[{\"family\":\"skip\",\"platform\":\"skip\",\"kernel_series\":\"skip\",\"patch_dir\":\"skip\",\"dtb_prefixes\":\"skip\",\"codenames\":\"skip\"}]}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Parse hardware_map.conf for armhf entries
+          # Format: CODENAME|PLATFORM|KERNEL_SERIES|PATCH_DIR|ARCH|DTB_PREFIX|NOTES
+          ENTRIES=()
+          while IFS='|' read -r codename platform series patch_dir arch dtb_prefix notes; do
+            # Skip comments and blank lines
+            [[ -z "$codename" || "$codename" == \#* ]] && continue
+            # Trim whitespace
+            codename="${codename// /}"; codename="${codename%%#*}"
+            platform="${platform// /}"
+            series="${series// /}"
+            patch_dir="${patch_dir// /}"
+            arch="${arch// /}"
+            dtb_prefix="${dtb_prefix// /}"
+            # Only armhf
+            [[ "$arch" != "armhf" ]] && continue
+            # Resolve "default" series
+            [[ "$series" == "default" ]] && series="$KERNEL_SERIES"
+            ENTRIES+=("${codename}|${platform}|${series}|${patch_dir}|${dtb_prefix}")
+          done < configs/hardware_map.conf
+
+          if [[ ${#ENTRIES[@]} -eq 0 ]]; then
+            echo "No armhf entries found in hardware_map.conf - skipping"
+            echo "  To add a device, add a line with armhf in field 5, e.g.:"
+            echo "  veyron|rockchip-veyron|default|none|armhf|rk3288-veyron|RK3288 veyron family"
+            echo "skip=true"  >> "$GITHUB_OUTPUT"
+            echo "matrix={\"include\":[{\"family\":\"skip\",\"platform\":\"skip\",\"kernel_series\":\"skip\",\"patch_dir\":\"skip\",\"dtb_prefixes\":\"skip\",\"codenames\":\"skip\"}]}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Build JSON matrix, grouped by platform (device family).
+          # Pass 1: apply filters per row; a family is selected if ANY of
+          #         its member rows matches (so codename filters build the
+          #         whole family kernel that device boots).
+          # Pass 2: union dtb prefixes and codenames per selected family;
+          #         kernel_series and patch_dir must agree across members.
+          declare -A SELECTED FAM_PREFIXES FAM_CODENAMES FAM_SERIES FAM_PATCHDIR
+          for entry in "${ENTRIES[@]}"; do
+            IFS='|' read -r codename platform series patch_dir dtb_prefix <<< "$entry"
+
+            # push filter
+            if [[ "${{ github.event_name }}" == "push" ]]; then
+              if [[ "$BUILD_TAG" != "all" && "$BUILD_TAG" != "armhf" \
+                    && "$BUILD_TAG" != "$platform" && "$BUILD_TAG" != "$codename" ]]; then
+                continue
+              fi
+            fi
+
+            # workflow_dispatch filters
+            if [[ -n "$PLATFORM_FILTER" && "$PLATFORM_FILTER" != "all" \
+                  && "$PLATFORM_FILTER" != "$platform" ]]; then
+              continue
+            fi
+            if [[ -n "$CODENAME_FILTER" && "$CODENAME_FILTER" != "all" \
+                  && "$CODENAME_FILTER" != "$codename" ]]; then
+              continue
+            fi
+
+            SELECTED[$platform]=1
+          done
+
+          for entry in "${ENTRIES[@]}"; do
+            IFS='|' read -r codename platform series patch_dir dtb_prefix <<< "$entry"
+            [[ -z "${SELECTED[$platform]:-}" ]] && continue
+
+            if [[ -n "${FAM_SERIES[$platform]:-}" ]]; then
+              if [[ "${FAM_SERIES[$platform]}" != "$series" ]]; then
+                echo "ERROR: kernel_series conflict in platform ${platform}:"
+                echo "  ${codename} wants ${series}, family has ${FAM_SERIES[$platform]}"
+                echo "  Align the rows or give ${codename} its own platform value."
+                exit 1
+              fi
+              if [[ "${FAM_PATCHDIR[$platform]}" != "$patch_dir" ]]; then
+                echo "ERROR: patch_dir conflict in platform ${platform}:"
+                echo "  ${codename} wants ${patch_dir}, family has ${FAM_PATCHDIR[$platform]}"
+                echo "  Align the rows or give ${codename} its own platform value."
+                exit 1
+              fi
+            else
+              FAM_SERIES[$platform]="$series"
+              FAM_PATCHDIR[$platform]="$patch_dir"
+            fi
+
+            # union of dtb prefixes (space-separated, deduped)
+            case " ${FAM_PREFIXES[$platform]:-} " in
+              *" ${dtb_prefix} "*) ;;
+              *) FAM_PREFIXES[$platform]="${FAM_PREFIXES[$platform]:+${FAM_PREFIXES[$platform]} }${dtb_prefix}" ;;
+            esac
+            FAM_CODENAMES[$platform]="${FAM_CODENAMES[$platform]:+${FAM_CODENAMES[$platform]},}${codename}"
+          done
+
+          JSON='{"include":['
+          FIRST=true
+          for platform in "${!SELECTED[@]}"; do
+            # family short name: rockchip-veyron -> veyron, samsung-snow -> snow
+            family=$(echo "$platform" | cut -d- -f2)
+            echo "Family ${family}: codenames=${FAM_CODENAMES[$platform]} dtbs=${FAM_PREFIXES[$platform]}"
+            [[ "$FIRST" == "true" ]] && FIRST=false || JSON+=','
+            JSON+="{\"family\":\"${family}\",\"platform\":\"${platform}\","
+            JSON+="\"kernel_series\":\"${FAM_SERIES[$platform]}\",\"patch_dir\":\"${FAM_PATCHDIR[$platform]}\","
+            JSON+="\"dtb_prefixes\":\"${FAM_PREFIXES[$platform]}\",\"codenames\":\"${FAM_CODENAMES[$platform]}\"}"
+          done
+          JSON+=']}'
+
+          # If all entries were filtered out, use dummy to avoid empty matrix error
+          if [[ "$FIRST" == "true" ]]; then
+            echo "No devices matched filters - skipping"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "matrix={\"include\":[{\"family\":\"skip\",\"platform\":\"skip\",\"kernel_series\":\"skip\",\"patch_dir\":\"skip\",\"dtb_prefixes\":\"skip\",\"codenames\":\"skip\"}]}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Matrix: $JSON"
+          echo "matrix=$JSON" >> "$GITHUB_OUTPUT"
+          echo "skip=false"   >> "$GITHUB_OUTPUT"
+
+  # ============================================================
+  # Build - one job per device family (platform)
+  # Cross-compiled on x86_64 with arm-linux-gnueabihf-gcc: GitHub's
+  # arm64 runners cannot be relied on to run 32-bit ARM code.
+  # Recipe per family: configs/armhf_flavors.conf
+  # ============================================================
+  build:
+    name: Build ${{ matrix.family }} (${{ matrix.platform }})
+    needs: [ resolve-version, generate-matrix ]
+    if: needs.generate-matrix.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
+    env:
+      ARCH: arm
+      CROSS_COMPILE: arm-linux-gnueabihf-
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache kernel tarball
+        uses: actions/cache@v4
+        with:
+          path: /var/tmp/kernel-tarballs
+          key: kernel-tarball-armhf-${{ needs.resolve-version.outputs.kernel_full }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ matrix.platform }}-${{ needs.resolve-version.outputs.kernel_full }}
+          restore-keys: |
+            ccache-${{ matrix.platform }}-${{ needs.resolve-version.outputs.kernel_series }}.
+            ccache-${{ matrix.platform }}-
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential bc bison flex \
+            libssl-dev libelf-dev libncurses-dev \
+            kmod wget curl git xz-utils \
+            ccache gcc-arm-linux-gnueabihf \
+            u-boot-tools device-tree-compiler vboot-kernel-utils
+          ${CROSS_COMPILE}gcc --version | head -1
+
+      - name: Download kernel source
+        env:
+          KERNEL_FULL: ${{ needs.resolve-version.outputs.kernel_full }}
+        run: |
+          mkdir -p /var/tmp/kernel-tarballs
+          TARBALL="/var/tmp/kernel-tarballs/linux-${KERNEL_FULL}.tar.xz"
+          if [[ ! -f "$TARBALL" ]]; then
+            MAJOR="${KERNEL_FULL%%.*}"
+            echo "Downloading linux-${KERNEL_FULL}.tar.xz..."
+            wget -q -O "$TARBALL" \
+              "https://cdn.kernel.org/pub/linux/kernel/v${MAJOR}.x/linux-${KERNEL_FULL}.tar.xz"
+          else
+            echo "Using cached tarball"
+          fi
+          mkdir -p /var/tmp/kernel-build
+          tar -xf "$TARBALL" -C /var/tmp/kernel-build
+
+      # --------------------------------------------------------
+      # Clone hexdump0815's tree, kernel-config-options and
+      # kernel-extra-patches, all from ARMHF_EXTERNAL_REPO_BRANCH
+      # (e.g. lts-v6.12). The tree URL is ARM64_EXTERNAL_REPO_URL_<REPO_KEY>
+      # from kernel_versions.conf (the same repos serve both arches).
+      # Fail rather than fall back to a default branch, which tracks
+      # newer kernels than the 32-bit flavors are kept on.
+      # --------------------------------------------------------
+      - name: Clone hexdump0815 repositories
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TREE_BRANCH_OVERRIDE:    ${{ github.event.inputs.tree_branch }}
+          SUPPORT_BRANCH_OVERRIDE: ${{ github.event.inputs.support_branch }}
+        run: |
+          FLAVOR_MAP="configs/armhf_flavors.conf"
+          FLAVOR_ROW=$(grep -v '^\s*#' "$FLAVOR_MAP" | grep "^${PLATFORM}|" || true)
+          if [[ -z "$FLAVOR_ROW" ]]; then
+            echo "ERROR: platform '$PLATFORM' not found in $FLAVOR_MAP"
+            exit 1
+          fi
+          IFS='|' read -r _ FLAVOR REPO_KEY BASE FRAGMENTS TREE_PATCHES EXTRA_PATCHES PACK <<< "$FLAVOR_ROW"
+          if [[ -z "$PACK" ]]; then
+            echo "ERROR: row for $PLATFORM in $FLAVOR_MAP has missing columns"
+            exit 1
+          fi
+          echo "Platform $PLATFORM -> flavor $FLAVOR (tree $REPO_KEY, pack $PACK)"
+          echo "  base:          $BASE"
+          echo "  fragments:     $FRAGMENTS"
+          echo "  tree patches:  $TREE_PATCHES"
+          echo "  extra patches: $EXTRA_PATCHES"
+          {
+            echo "ARMHF_FLAVOR=${FLAVOR}"
+            echo "ARMHF_BASE=${BASE}"
+            echo "ARMHF_FRAGMENTS=${FRAGMENTS}"
+            echo "ARMHF_TREE_PATCHES=${TREE_PATCHES}"
+            echo "ARMHF_EXTRA_PATCHES=${EXTRA_PATCHES}"
+            echo "ARMHF_PACK=${PACK}"
+          } >> "$GITHUB_ENV"
+
+          conf() { grep "^$1=" configs/kernel_versions.conf | cut -d= -f2-; }
+          TREE_URL=$(conf "ARM64_EXTERNAL_REPO_URL_${REPO_KEY}")
+          KCO_URL=$(conf ARM64_KERNEL_CONFIG_OPTIONS_URL)
+          KEP_URL=$(conf ARM64_KERNEL_EXTRA_PATCHES_URL)
+          for v in TREE_URL KCO_URL KEP_URL; do
+            [[ -n "${!v}" ]] || { echo "ERROR: $v not set in configs/kernel_versions.conf"; exit 1; }
+          done
+
+          TREE_BRANCH=$(conf ARMHF_EXTERNAL_REPO_BRANCH)
+          if [[ -n "$TREE_BRANCH_OVERRIDE" ]]; then
+            echo "Tree branch override from run form: $TREE_BRANCH_OVERRIDE (config file: ${TREE_BRANCH:-<unset>})"
+            TREE_BRANCH="$TREE_BRANCH_OVERRIDE"
+          fi
+          [[ -n "$TREE_BRANCH" ]] || { echo "ERROR: ARMHF_EXTERNAL_REPO_BRANCH not set in configs/kernel_versions.conf"; exit 1; }
+          SUPPORT_BRANCH="$TREE_BRANCH"
+          if [[ -n "$SUPPORT_BRANCH_OVERRIDE" ]]; then
+            echo "Support branch override from run form: $SUPPORT_BRANCH_OVERRIDE"
+            SUPPORT_BRANCH="$SUPPORT_BRANCH_OVERRIDE"
+          fi
+
+          clone() { # <url> <branch> <dir>
+            if ! git ls-remote --exit-code --heads "$1" "$2" >/dev/null 2>&1; then
+              echo "ERROR: branch '$2' not found in $1"
+              echo "       (set tree_branch / support_branch on the run form if it has no such branch)"
+              exit 1
+            fi
+            echo "Cloning $1 (branch $2) ..."
+            git clone --depth=1 --branch "$2" "$1" "$3"
+            echo "  at $(git -C "$3" rev-parse HEAD)"
+          }
+          clone "$TREE_URL" "$TREE_BRANCH"    /var/tmp/armhf-external-src
+          clone "$KCO_URL"  "$SUPPORT_BRANCH" /var/tmp/armhf-kco-src
+          if [[ "$EXTRA_PATCHES" != "none" ]]; then
+            clone "$KEP_URL" "$SUPPORT_BRANCH" /var/tmp/armhf-kep-src
+          fi
+          if [[ ! -d "/var/tmp/armhf-external-src/misc.${FLAVOR}" ]]; then
+            echo "ERROR: misc.${FLAVOR} not found in $TREE_URL (branch $TREE_BRANCH)"
+            exit 1
+          fi
+          {
+            echo "ARMHF_EXT_DIR=/var/tmp/armhf-external-src"
+            echo "ARMHF_KCO_DIR=/var/tmp/armhf-kco-src"
+            echo "ARMHF_KEP_DIR=/var/tmp/armhf-kep-src"
+          } >> "$GITHUB_ENV"
+
+      # --------------------------------------------------------
+      # Apply patches, in readme.<flavor> order
+      # 1a. Tree patches from misc.<flavor>/patches/ (a * pattern
+      #     applies the matching files in sorted order)
+      # 1b. kernel-extra-patches
+      # 2.  Local patches/<patch_dir>/*.patch (hardware_map.conf field 4)
+      # --------------------------------------------------------
+      - name: Apply patches
+        env:
+          KERNEL_FULL: ${{ needs.resolve-version.outputs.kernel_full }}
+          PATCH_DIR:   ${{ matrix.patch_dir }}
+        run: |
+          cd "/var/tmp/kernel-build/linux-${KERNEL_FULL}"
+
+          apply_patch() {
+            echo "  $(basename "$1")"
+            patch -p1 --forward < "$1" \
+              || echo "  WARNING: $(basename "$1") did not apply cleanly"
+          }
+
+          # 1a. Tree patches
+          if [[ "$ARMHF_TREE_PATCHES" != "none" ]]; then
+            PDIR="${ARMHF_EXT_DIR}/misc.${ARMHF_FLAVOR}/patches"
+            IFS=',' read -ra listed <<< "$ARMHF_TREE_PATCHES"
+            echo "==> tree patches from misc.${ARMHF_FLAVOR}/patches..."
+            for name in "${listed[@]}"; do
+              if [[ "$name" == *'*'* ]]; then
+                mapfile -t matches < <(compgen -G "${PDIR}/${name}" | sort)
+                [[ ${#matches[@]} -gt 0 ]] || { echo "ERROR: no patches match ${name}"; exit 1; }
+                echo "  ${name}: ${#matches[@]} patch(es)"
+                for p in "${matches[@]}"; do apply_patch "$p"; done
+              else
+                [[ -f "${PDIR}/${name}" ]] || { echo "ERROR: tree patch not found: ${PDIR}/${name}"; exit 1; }
+                apply_patch "${PDIR}/${name}"
+              fi
+            done
+          fi
+
+          # 1b. kernel-extra-patches
+          if [[ "$ARMHF_EXTRA_PATCHES" != "none" ]]; then
+            IFS=',' read -ra extra <<< "$ARMHF_EXTRA_PATCHES"
+            echo "==> ${#extra[@]} patch(es) from kernel-extra-patches..."
+            for name in "${extra[@]}"; do
+              [[ -f "${ARMHF_KEP_DIR}/${name}" ]] || { echo "ERROR: kernel-extra-patches file not found: $name"; exit 1; }
+              apply_patch "${ARMHF_KEP_DIR}/${name}"
+            done
+          fi
+
+          # 2. Local contributor patches
+          if [[ "$PATCH_DIR" != "none" && -n "$PATCH_DIR" ]]; then
+            LOCAL_DIR="${GITHUB_WORKSPACE}/patches/${PATCH_DIR}"
+            if [[ -d "$LOCAL_DIR" ]]; then
+              shopt -s nullglob
+              local_patches=("${LOCAL_DIR}"/*.patch)
+              echo "==> ${#local_patches[@]} local patch(es) from patches/${PATCH_DIR}..."
+              for p in "${local_patches[@]}"; do apply_patch "$p"; done
+            else
+              echo "WARNING: patches/${PATCH_DIR} not found"
+            fi
+          fi
+
+      - name: Merge kernel config
+        env:
+          KERNEL_FULL: ${{ needs.resolve-version.outputs.kernel_full }}
+        run: |
+          chmod +x scripts/merge_kernel_config_armhf.sh
+          scripts/merge_kernel_config_armhf.sh \
+            --kernel-src "/var/tmp/kernel-build/linux-${KERNEL_FULL}" \
+            --platform   "${{ matrix.platform }}" \
+            --codename   "${{ matrix.family }}"
+
+      # --------------------------------------------------------
+      # Fidelity report: .config.hexdump-stage (hexdump0815's recipe
+      # only) against the newest config.<flavor>-<series>.* he shipped,
+      # first brought up to this kernel with olddefconfig so point-release
+      # changes cancel out. Warning only - none of these boards are
+      # boot-tested here, so this is the main safety net.
+      # --------------------------------------------------------
+      - name: Compare config with hexdump0815
+        env:
+          KERNEL_FULL:   ${{ needs.resolve-version.outputs.kernel_full }}
+          KERNEL_SERIES: ${{ needs.resolve-version.outputs.kernel_series }}
+        run: |
+          SERIES="${KERNEL_SERIES%.*}"; [[ "$KERNEL_SERIES" =~ ^[0-9]+\.[0-9]+$ ]] && SERIES="$KERNEL_SERIES"
+          REF=$(ls -1 "${ARMHF_EXT_DIR}"/config."${ARMHF_FLAVOR}"-"${SERIES}".* 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -z "$REF" ]]; then
+            echo "::warning::no config.${ARMHF_FLAVOR}-${SERIES}.* in hexdump tree - skipping comparison"
+            exit 0
+          fi
+          KSRC="/var/tmp/kernel-build/linux-${KERNEL_FULL}"
+          STAGE="${KSRC}/.config.hexdump-stage"
+          [[ -f "$STAGE" ]] || { echo "::warning::$STAGE not found - skipping comparison"; exit 0; }
+          NORM=$(mktemp -d)/config.reference
+          cp "$REF" "$NORM"
+          ( cd "$KSRC" && KCONFIG_CONFIG="$NORM" make -s olddefconfig >/dev/null )
+          echo "Reference: $(basename "$REF"), updated to linux-${KERNEL_FULL} with olddefconfig"
+          python3 - "$STAGE" "$NORM" "${ARMHF_FLAVOR}" <<'PY'
+          import re, sys
+          def load(p):
+              d = {}
+              for l in open(p):
+                  m = re.match(r'^(CONFIG_\w+)=(.*)$', l)
+                  if m: d[m[1]] = m[2]; continue
+                  m = re.match(r'^# (CONFIG_\w+) is not set$', l)
+                  if m: d[m[1]] = 'n'
+              return d
+          noise = re.compile(r'^CONFIG_(CC_|GCC_|LD_|AS_|CLANG|RUSTC|PAHOLE|TOOLCHAIN|LLD|RELR|BUILD_SALT|LOCALVERSION|ARCH_SUPPORTS_|TOOLS_SUPPORT|HAVE_.*_COMPILER)')
+          ours, ref = load(sys.argv[1]), load(sys.argv[2])
+          diff = [(k, ours.get(k, '-'), ref.get(k, '-')) for k in sorted(set(ours) | set(ref))
+                  if ours.get(k, 'n') != ref.get(k, 'n') and not noise.match(k)]
+          for k, a, b in diff:
+              print(f"  {k}: ours={a} hexdump={b}")
+          if diff:
+              print(f"::warning::{len(diff)} config difference(s) vs hexdump0815 {sys.argv[3]}")
+          else:
+              print("Config matches hexdump0815 (ignoring toolchain options)")
+          PY
+
+      - name: Build kernel
+        env:
+          KERNEL_FULL: ${{ needs.resolve-version.outputs.kernel_full }}
+        run: |
+          export CCACHE_DIR=~/.ccache
+          ccache -s
+          LOCAL_VERSION="-velvet-${{ matrix.family }}"
+          cd "/var/tmp/kernel-build/linux-${KERNEL_FULL}"
+          time make \
+            CC="ccache ${CROSS_COMPILE}gcc" \
+            LOCALVERSION="${LOCAL_VERSION}" \
+            -j$(nproc) \
+            zImage dtbs modules
+          ccache -s
+          echo "LOCAL_VERSION=${LOCAL_VERSION}" >> "$GITHUB_ENV"
+
+      # --------------------------------------------------------
+      # Package
+      # kpart as in readme.<flavor>: the zImage goes into a FIT image
+      # uncompressed (-C none), either
+      #   auto: mkimage -f auto with every family DTB (cbr, cbt)
+      #   its:  misc.<flavor>/misc/kernel.its from the tree (cbe, cbp;
+      #         hexdump0815 notes -f auto did not boot there). Its paths
+      #         are relative to the kernel source.
+      # Cmdline: configs/cmdline/<platform>.cmdline - required.
+      # --------------------------------------------------------
+      - name: Package tar.gz
+        env:
+          KERNEL_FULL: ${{ needs.resolve-version.outputs.kernel_full }}
+        run: |
+          KSRC="/var/tmp/kernel-build/linux-${KERNEL_FULL}"
+          FAMILY="${{ matrix.family }}"
+          CODENAMES="${{ matrix.codenames }}"
+          PLATFORM="${{ matrix.platform }}"
+          kver=$(make -C "$KSRC" LOCALVERSION="${LOCAL_VERSION}" \
+                 --no-print-directory kernelrelease)
+          echo "Packaging: $kver"
+
+          STAGE=$(mktemp -d)
+          BOOT="${STAGE}/boot"
+          mkdir -p "${BOOT}"
+
+          make -C "$KSRC" INSTALL_MOD_PATH="${STAGE}" INSTALL_MOD_STRIP=1 modules_install
+
+          cp "${KSRC}/.config"              "${BOOT}/config-${kver}"
+          cp "${KSRC}/arch/arm/boot/zImage" "${BOOT}/zImage-${kver}"
+          cp "${KSRC}/System.map"           "${BOOT}/System.map-${kver}"
+
+          mkdir -p "${BOOT}/dtb-${kver}"
+          # DTS vendor subdir from platform: rockchip-veyron -> rockchip, nvidia-nyan -> nvidia
+          DTS_VENDOR=$(echo "$PLATFORM" | cut -d- -f1)
+          DTS_DIR="${KSRC}/arch/arm/boot/dts/${DTS_VENDOR}"
+          for DTB_PREFIX in ${{ matrix.dtb_prefixes }}; do
+            echo "Copying DTBs matching: ${DTS_DIR}/${DTB_PREFIX}.dtb and ${DTB_PREFIX}-*.dtb"
+            find "${DTS_DIR}" \( -name "${DTB_PREFIX}.dtb" -o -name "${DTB_PREFIX}-*.dtb" \) \
+              -exec cp -v {} "${BOOT}/dtb-${kver}/" \;
+          done
+          DTB_COUNT=$(find "${BOOT}/dtb-${kver}" -name '*.dtb' | wc -l)
+          echo "Staged ${DTB_COUNT} DTB(s) for family ${FAMILY} (${CODENAMES})"
+          [[ "$DTB_COUNT" -eq 0 ]] && { echo "ERROR: no DTBs matching ${{ matrix.dtb_prefixes }}"; exit 1; }
+
+          dd if=/dev/zero of="${STAGE}/bootloader.bin" bs=512 count=1 2>/dev/null
+
+          case "$ARMHF_PACK" in
+            auto)
+              DTB_ARGS=()
+              while IFS= read -r -d '' dtb; do
+                DTB_ARGS+=(-b "$dtb")
+              done < <(find "${BOOT}/dtb-${kver}" -name '*.dtb' -print0 | sort -z)
+              mkimage \
+                -D "-I dts -O dtb -p 2048" \
+                -f auto -A arm -O linux -T kernel -C none -a 0 \
+                -d "${KSRC}/arch/arm/boot/zImage" "${DTB_ARGS[@]}" \
+                "${STAGE}/kernel.itb"
+              ;;
+            its)
+              ITS="${ARMHF_EXT_DIR}/misc.${ARMHF_FLAVOR}/misc/kernel.its"
+              [[ -f "$ITS" ]] || { echo "ERROR: $ITS not found"; exit 1; }
+              # dtc resolves /incbin/ paths from the .its file's own
+              # directory, so it is copied into the kernel source first
+              # (as readme.<flavor> does).
+              cp "$ITS" "${KSRC}/kernel.its"
+              ( cd "$KSRC" && mkimage -D "-I dts -O dtb -p 2048" -f kernel.its "${STAGE}/kernel.itb" )
+              rm -f "${KSRC}/kernel.its"
+              ;;
+            *) echo "ERROR: unknown PACK '$ARMHF_PACK' in configs/armhf_flavors.conf"; exit 1 ;;
+          esac
+
+          CMDLINE_FILE="configs/cmdline/${PLATFORM}.cmdline"
+          [[ -f "$CMDLINE_FILE" ]] || { echo "ERROR: $CMDLINE_FILE not found"; exit 1; }
+          echo "Using cmdline: $CMDLINE_FILE"
+
+          vbutil_kernel \
+            --pack "${BOOT}/vmlinux.kpart-${kver}" \
+            --keyblock    /usr/share/vboot/devkeys/kernel.keyblock \
+            --signprivate /usr/share/vboot/devkeys/kernel_data_key.vbprivk \
+            --version 1 \
+            --config      "${CMDLINE_FILE}" \
+            --bootloader  "${STAGE}/bootloader.bin" \
+            --vmlinuz     "${STAGE}/kernel.itb" \
+            --arch arm
+
+          vbutil_kernel \
+            --verify "${BOOT}/vmlinux.kpart-${kver}" \
+            --signpubkey /usr/share/vboot/devkeys/kernel_subkey.vbpubk
+
+          mkdir -p output
+          BUILD_DATE=$(date +%Y%m%d)
+          RUN_NUM="${{ github.run_number }}"
+          TARBALL="output/linux-${kver}-${BUILD_DATE}-r${RUN_NUM}.tar.gz"
+          tar czf "${TARBALL}" \
+            -C "${STAGE}" \
+            "boot/zImage-${kver}" \
+            "boot/System.map-${kver}" \
+            "boot/config-${kver}" \
+            "boot/dtb-${kver}" \
+            "boot/vmlinux.kpart-${kver}" \
+            "lib/modules/${kver}"
+          cp "${KSRC}/.config" "output/config-${kver}-${BUILD_DATE}-r${RUN_NUM}"
+          rm -rf "${STAGE}"
+          ls -lh output/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.family }}-${{ needs.resolve-version.outputs.kernel_full }}
+          path: output/
+          retention-days: 30
+
+  # ============================================================
+  # Release - schedule or workflow_dispatch only
+  # ============================================================
+  release:
+    name: Create release
+    needs: [ resolve-version, generate-matrix, build ]
+    runs-on: ubuntu-24.04
+    if: |
+      always() &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.resolve-version.result == 'success' &&
+      needs.generate-matrix.outputs.skip != 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          pattern: kernel-*
+          merge-multiple: true
+
+      - name: Check for partial failures
+        id: build_status
+        run: |
+          if [[ "${{ needs.build.result }}" == "failure" ]]; then
+            echo "partial_failure=true" >> "$GITHUB_OUTPUT"
+            echo "WARNING: one or more device builds failed - releasing successful builds only"
+            echo "PARTIAL_WARNING=⚠️ **Partial build** — one or more devices failed. Check the [Actions run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details. Only successful device builds are attached below." >> "$GITHUB_ENV"
+          else
+            echo "partial_failure=false" >> "$GITHUB_OUTPUT"
+            echo "PARTIAL_WARNING=" >> "$GITHUB_ENV"
+          fi
+
+          if [[ -z "$(ls -A release-files 2>/dev/null)" ]]; then
+            echo "ERROR: no artifacts to release - all builds failed"
+            exit 1
+          fi
+
+          ls -lh release-files/
+
+      - name: Get build date
+        id: date
+        run: echo "date=$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Set release metadata
+        id: release_meta
+        env:
+          OVERRIDES: ${{ github.event.inputs.kernel_version }}${{ github.event.inputs.tree_branch }}${{ github.event.inputs.support_branch }}
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          # armhf releases never become the repository's "latest" release:
+          # that stays with the arm64/x86_64 workflows.
+          echo "make_latest=false" >> "$GITHUB_OUTPUT"
+          if [[ -n "$OVERRIDES" ]]; then
+            if [[ "$BRANCH" == "main" ]]; then
+              echo "tag_prefix=test-" >> "$GITHUB_OUTPUT"
+              echo "name_prefix=[test] " >> "$GITHUB_OUTPUT"
+            else
+              echo "tag_prefix=${BRANCH}-test-" >> "$GITHUB_OUTPUT"
+              echo "name_prefix=[${BRANCH}] [test] " >> "$GITHUB_OUTPUT"
+            fi
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$BRANCH" == "main" ]]; then
+            echo "tag_prefix=" >> "$GITHUB_OUTPUT"
+            echo "name_prefix=" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_prefix=${BRANCH}-" >> "$GITHUB_OUTPUT"
+            echo "name_prefix=[${BRANCH}] " >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-armhf-${{ steps.date.outputs.date }}
+          name: "${{ steps.release_meta.outputs.name_prefix }}ARMHF (32-bit ARM) Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }})"
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          make_latest: ${{ steps.release_meta.outputs.make_latest }}
+          body: |
+            ## ARMHF (32-bit ARM) Chromebook Kernels
+
+            Kernel version: **linux-${{ needs.resolve-version.outputs.kernel_full }}**
+            Built: ${{ github.run_id }}
+
+            ${{ env.PARTIAL_WARNING }}
+
+            Built from hexdump0815's recipes (cbe, cbp, cbr, cbt) - see
+            `configs/armhf_flavors.conf`. Devices: `configs/hardware_map.conf`
+            (arch=armhf entries). **Not boot-tested by this project** - please
+            report results.
+
+            | Family | hexdump0815 flavor | Devices |
+            |---|---|---|
+            | snow | cbe | Samsung Chromebook XE303C12 (snow), HP Chromebook 11 G1 (spring) |
+            | peach | cbp | Samsung Chromebook 2 11.6" (peach-pit) and 13.3" (peach-pi) |
+            | veyron | cbr | RK3288 veyron boards (jerry, minnie, speedy, mighty, ...) |
+            | nyan | cbt | Tegra K1 nyan boards (Acer CB5-311 big, HP Chromebook 14 blaze) |
+
+            Tarball naming: `linux-<kver>-<date>-r<N>.tar.gz`, `<kver>` = `<x.y.z>-velvet-<family>`.
+            Each tarball holds `/boot/zImage-<kver>`, `config`, `System.map`,
+            `dtb-<kver>/`, a signed `vmlinux.kpart-<kver>` (all family DTBs; the
+            bootloader picks the right one) and `/lib/modules/<kver>`.
+
+            ### Installation (manual kpart flash)
+
+            ```bash
+            sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C /
+            KERN=$(cgpt find -t kernel /dev/mmcblk1 | head -1)
+            sudo dd if=/boot/vmlinux.kpart-<kver> of="${KERN}" bs=4M
+            sudo cgpt add -i "${KERN##*p}" -P 15 -T 1 -S 1 /dev/mmcblk1
+            sudo reboot
+            ```
+            Check the device name first (`lsblk`): internal eMMC and SD/USB
+            numbering differs between boards. Keep a known-good kernel on the
+            other kernel partition so you can fall back.
+          files: release-files/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  cleanup-old-releases:
+    name: Prune releases older than newest 6
+    needs: release
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'schedule'
+    permissions:
+      contents: write
+    steps:
+      - name: Delete old armhf releases and tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # armhf tags end in -chromebook-armhf-<8-digit-date>; the arm64
+          # and x86_64 workflows' tags are NOT matched here.
+          TAGS=$(gh release list -R "$REPO" --limit 200 --json tagName -q '.[].tagName' \
+                   | grep -E -- '-chromebook-armhf-[0-9]{8}$' || true)
+          echo "$TAGS" | tail -n +7 | while read -r tag; do
+            [[ -z "$tag" ]] && continue
+            echo "Deleting release: $tag"
+            if gh release delete "$tag" -R "$REPO" -y; then
+              gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" \
+                >/dev/null 2>&1 && echo "  tag deleted" \
+                || echo "  tag ref already absent"
+            else
+              echo "  WARN: could not delete release $tag - continuing"
+            fi
+          done
+          echo "Done - newest 6 armhf releases retained"
