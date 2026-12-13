@@ -747,13 +747,15 @@ jobs:
           fi
 
       - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-armhf-${{ steps.date.outputs.date }}
-          name: "${{ steps.release_meta.outputs.name_prefix }}ARMHF (32-bit ARM) Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }})"
-          prerelease: ${{ steps.release_meta.outputs.prerelease }}
-          make_latest: ${{ steps.release_meta.outputs.make_latest }}
-          body: |
+        # gh CLI instead of a third-party action: see scripts/publish_release.sh.
+        # Values reach the script through env, never pasted into the shell.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-armhf-${{ steps.date.outputs.date }}
+          TITLE: "${{ steps.release_meta.outputs.name_prefix }}ARMHF (32-bit ARM) Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }})"
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
+          MAKE_LATEST: ${{ steps.release_meta.outputs.make_latest }}
+          NOTES: |
             ## ARMHF (32-bit ARM) Chromebook Kernels
 
             Kernel version: **linux-${{ needs.resolve-version.outputs.kernel_full }}**
@@ -790,9 +792,11 @@ jobs:
             Check the device name first (`lsblk`): internal eMMC and SD/USB
             numbering differs between boards. Keep a known-good kernel on the
             other kernel partition so you can fall back.
-          files: release-files/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n' "$NOTES" > "$NOTES_FILE"
+          bash scripts/publish_release.sh "$TAG" "$TITLE" "$NOTES_FILE" \
+            "$PRERELEASE" "$MAKE_LATEST" release-files/*
 
   cleanup-old-releases:
     name: Prune releases older than newest 6
