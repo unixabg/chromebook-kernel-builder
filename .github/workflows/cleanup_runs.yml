@@ -7,9 +7,10 @@ name: Clean up old workflow runs
 # including its own. Releases are separate objects and are not affected.
 
 on:
-  # Sunday 06:00 UTC, after the weekly x86_64 (02:00) and arm64 (04:00) builds
+  # Sunday 07:11 UTC, after the weekly x86_64 (02:23), arm64 (04:41) and
+  # armhf (05:53) builds; off the hour to avoid GitHub's scheduling delays
   schedule:
-    - cron: '0 6 * * 0'
+    - cron: '11 7 * * 0'
   workflow_dispatch:
     inputs:
       keep_days:

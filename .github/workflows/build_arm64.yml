@@ -1,9 +1,10 @@
 name: Build ARM64 Chromebook Kernels
 
 on:
-  # Run weekly on Sunday at 04:00 UTC (offset from x86_64 job at 02:00)
+  # Run weekly on Sunday at 04:41 UTC (offset from x86_64 job at 02:23;
+  # off the hour to avoid GitHub's scheduling delays)
   schedule:
-    - cron: '0 4 * * 0'
+    - cron: '41 4 * * 0'
 
   # Run on push to main when commit message contains [build:arm64] or [build:all]
   push:

@@ -1,9 +1,11 @@
 name: Build Chromebook Kernels
 
 on:
-  # Run weekly on Sunday at 02:00 UTC to pick up new kernel point releases
+  # Run weekly on Sunday at 02:23 UTC to pick up new kernel point releases.
+  # Minutes are kept off :00/:15/:30/:45 - GitHub delays or drops scheduled
+  # runs at busy times, and the start of every hour is the busiest.
   schedule:
-    - cron: '0 2 * * 0'
+    - cron: '23 2 * * 0'
 
   # Run on push to main when commit message contains [build:platform] or [build:all]
   push:
