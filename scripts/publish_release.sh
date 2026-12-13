@@ -8,8 +8,10 @@
 #
 #   - New tag: the release is created and the tag is placed on the commit
 #     that triggered the build ($GITHUB_SHA), not on the default branch head.
-#   - Existing tag (re-run on the same day): title, notes and flags are updated
-#     and files are uploaded with --clobber, replacing assets of the same name.
+#   - Existing tag: title, notes and flags are updated and files are uploaded
+#     with --clobber, replacing assets of the same name. The workflows put the
+#     run number in the tag (-r<run>), so this only happens when failed jobs of
+#     the same build are re-run; a new build always gets a new release.
 #
 # Usage: publish_release.sh <tag> <title> <notes-file> <prerelease> <latest> <file>...
 #   <prerelease>, <latest>: true or false

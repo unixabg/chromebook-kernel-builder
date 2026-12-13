@@ -751,8 +751,8 @@ jobs:
         # Values reach the script through env, never pasted into the shell.
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-armhf-${{ steps.date.outputs.date }}
-          TITLE: "${{ steps.release_meta.outputs.name_prefix }}ARMHF (32-bit ARM) Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }})"
+          TAG: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-armhf-${{ steps.date.outputs.date }}-r${{ github.run_number }}
+          TITLE: "${{ steps.release_meta.outputs.name_prefix }}ARMHF (32-bit ARM) Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }} r${{ github.run_number }})"
           PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
           MAKE_LATEST: ${{ steps.release_meta.outputs.make_latest }}
           NOTES: |
@@ -811,10 +811,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # armhf tags end in -chromebook-armhf-<8-digit-date>; the arm64
+          # armhf tags end in -chromebook-armhf-<8-digit-date>-r<run>
+          # (older ones without -r<run>); the arm64
           # and x86_64 workflows' tags are NOT matched here.
           TAGS=$(gh release list -R "$REPO" --limit 200 --json tagName -q '.[].tagName' \
-                   | grep -E -- '-chromebook-armhf-[0-9]{8}$' || true)
+                   | grep -E -- '-chromebook-armhf-[0-9]{8}(-r[0-9]+)?$' || true)
           echo "$TAGS" | tail -n +7 | while read -r tag; do
             [[ -z "$tag" ]] && continue
             echo "Deleting release: $tag"

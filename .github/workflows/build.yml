@@ -502,8 +502,8 @@ jobs:
         # Values reach the script through env, never pasted into the shell.
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-${{ steps.date.outputs.date }}
-          TITLE: "${{ steps.release_meta.outputs.name_prefix }}Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }})"
+          TAG: ${{ steps.release_meta.outputs.tag_prefix }}${{ needs.resolve-version.outputs.kernel_full }}-chromebook-${{ steps.date.outputs.date }}-r${{ github.run_number }}
+          TITLE: "${{ steps.release_meta.outputs.name_prefix }}Chromebook Kernels - linux-${{ needs.resolve-version.outputs.kernel_full }} (${{ steps.date.outputs.date }} r${{ github.run_number }})"
           PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
           MAKE_LATEST: ${{ steps.release_meta.outputs.make_latest }}
           NOTES: |
@@ -560,12 +560,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # x86_64 tags end in -chromebook-<8-digit-date>; the arm64 workflow's
+          # x86_64 tags end in -chromebook-<8-digit-date>-r<run>
+          # (older ones without -r<run>); the arm64 workflow's
           # tags end in -chromebook-arm64-<date> and are NOT matched here.
           # "|| true" keeps the step green when grep matches nothing
           # (e.g. no releases yet, or a future tag-scheme change).
           TAGS=$(gh release list -R "$REPO" --limit 200 --json tagName -q '.[].tagName' \
-                   | grep -E -- '-chromebook-[0-9]{8}$' || true)
+                   | grep -E -- '-chromebook-[0-9]{8}(-r[0-9]+)?$' || true)
           echo "$TAGS" | tail -n +7 | while read -r tag; do
             [[ -z "$tag" ]] && continue
             echo "Deleting release: $tag"
