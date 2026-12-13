@@ -947,36 +947,23 @@ jobs:
             "$PRERELEASE" "$MAKE_LATEST" release-files/*
 
   cleanup-old-releases:
-    name: Prune releases older than newest 6
+    name: Prune old releases
     needs: release
     runs-on: ubuntu-24.04
     if: github.event_name == 'schedule'
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Delete old arm64 releases and tags
+        # Retention by age (see scripts/prune_releases.sh): main releases
+        # from the last KEEP_DAYS, never fewer than KEEP_MIN; next/test
+        # releases from the last KEEP_DAYS_PRERELEASE.
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          # arm64 tags end in -chromebook-arm64-<8-digit-date>-r<run>
-          # (older ones without -r<run>); the x86_64
-          # workflow's tags (-chromebook-<date>) are NOT matched here.
-          # "|| true" keeps the step green when grep matches nothing
-          # (e.g. no releases yet, or a future tag-scheme change).
-          TAGS=$(gh release list -R "$REPO" --limit 200 --json tagName -q '.[].tagName' \
-                   | grep -E -- '-chromebook-arm64-[0-9]{8}(-r[0-9]+)?$' || true)
-          echo "$TAGS" | tail -n +7 | while read -r tag; do
-            [[ -z "$tag" ]] && continue
-            echo "Deleting release: $tag"
-            if gh release delete "$tag" -R "$REPO" -y; then
-              # Tag ref may already be gone (manual git tag deletion, or
-              # draft releases which never create a ref) - don't fail on 422.
-              gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" \
-                >/dev/null 2>&1 && echo "  tag deleted" \
-                || echo "  tag ref already absent"
-            else
-              echo "  WARN: could not delete release $tag - continuing"
-            fi
-          done
-          echo "Done - newest 6 arm64 releases retained"
+          KEEP_DAYS: '56'
+          KEEP_MIN: '6'
+          KEEP_DAYS_PRERELEASE: '14'
+        run: bash scripts/prune_releases.sh arm64
