@@ -225,6 +225,11 @@ and kernel-extra-patches are cloned from `ARMHF_EXTERNAL_REPO_BRANCH`
 The config merge is `scripts/merge_kernel_config_armhf.sh`, and each build
 compares its config with the one hexdump0815 shipped, as on ARM64.
 
+velvet-os boots these Chromebooks with u-boot and
+`/boot/extlinux/extlinux.conf`, not with the kpart, so the release notes
+describe installing a kernel as an extra extlinux entry. The kpart stays
+in the tarball because hexdump0815's readme builds it too.
+
 None of these kernels are boot-tested by this project yet.
 
 ---

@@ -778,21 +778,35 @@ jobs:
 
             Tarball naming: `linux-<kver>-<date>-r<N>.tar.gz`, `<kver>` = `<x.y.z>-velvet-<family>`.
             Each tarball holds `/boot/zImage-<kver>`, `config`, `System.map`,
-            `dtb-<kver>/`, a signed `vmlinux.kpart-<kver>` (all family DTBs; the
-            bootloader picks the right one) and `/lib/modules/<kver>`.
+            `dtb-<kver>/`, `vmlinux.kpart-<kver>` and `/lib/modules/<kver>`,
+            following hexdump0815's readme.<flavor>.
 
-            ### Installation (manual kpart flash)
+            ### Installation on velvet-os (u-boot / extlinux)
 
-            ```bash
-            sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C /
-            KERN=$(cgpt find -t kernel /dev/mmcblk1 | head -1)
-            sudo dd if=/boot/vmlinux.kpart-<kver> of="${KERN}" bs=4M
-            sudo cgpt add -i "${KERN##*p}" -P 15 -T 1 -S 1 /dev/mmcblk1
-            sudo reboot
-            ```
-            Check the device name first (`lsblk`): internal eMMC and SD/USB
-            numbering differs between boards. Keep a known-good kernel on the
-            other kernel partition so you can fall back.
+            velvet-os boots these Chromebooks with u-boot, which reads
+            `/boot/extlinux/extlinux.conf`. The kpart in the tarball is not used
+            there, and the u-boot in the first partition is not touched.
+
+            1. Unpack the kernel and modules, and create its initrd:
+               ```bash
+               sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C /
+               sudo update-initramfs -c -k <kver>
+               ```
+            2. In `/boot/extlinux/extlinux.conf`, copy the `LABEL` block for
+               your board, give the copy a new label, and set the new kernel
+               version in its `LINUX`, `INITRD` and `FDT` lines, e.g. for veyron
+               mighty:
+               ```
+               LABEL linux-mighty-new
+                     MENU LABEL linux <kver> on veyron mighty
+                     LINUX ../zImage-<kver>
+                     INITRD ../initrd.img-<kver>
+                     FDT ../dtb-<kver>/rk3288-veyron-mighty.dtb
+                     APPEND <same as the block you copied>
+               ```
+            3. To test it, reboot and choose the new entry at the u-boot prompt.
+               To make it the default, point `DEFAULT` at the new label. Keep
+               the old entry so you can boot back into the previous kernel.
         run: |
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           printf '%s\n' "$NOTES" > "$NOTES_FILE"
