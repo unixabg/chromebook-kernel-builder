@@ -201,7 +201,7 @@ mkdir -p "${RESULT_DIR}"
 TARBALL="${RESULT_DIR}/${kver}-${PLATFORM}.tar.gz"
 
 echo "==> Packaging ${TARBALL}..."
-tar czf "${TARBALL}" \
+tar --owner=0 --group=0 -czf "${TARBALL}" \
     -C "${STAGE}" \
     "boot/Image-${kver}" \
     "boot/System.map-${kver}" \
@@ -216,7 +216,7 @@ echo ""
 echo "==> Done: ${TARBALL}"
 echo ""
 echo "Installation on device:"
-echo "  sudo tar xzf $(basename "${TARBALL}") -C /"
+echo "  sudo tar xzf $(basename "${TARBALL}") -C / --no-same-owner"
 echo "  KERN=\$(cgpt find -t kernel /dev/mmcblk1 | head -1)"
 echo "  sudo dd if=/boot/vmlinux.kpart-${kver} of=\"\${KERN}\" bs=4M"
 echo "  sudo cgpt add -i \"\${KERN##*p}\" -P 15 -T 1 -S 1 /dev/mmcblk1"

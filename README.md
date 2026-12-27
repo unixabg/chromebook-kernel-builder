@@ -440,7 +440,7 @@ Example:
 extract it to the root of your velvet-os install:
 
 ```bash
-sudo tar xzf linux-7.0.3-velvet-mt81xx-<date>-r<N>.tar.gz -C /
+sudo tar xzf linux-7.0.3-velvet-mt81xx-<date>-r<N>.tar.gz -C / --no-same-owner
 ```
 
 This places the kernel Image, DTBs, modules, and kpart under `/boot` and

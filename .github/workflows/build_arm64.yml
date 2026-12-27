@@ -792,7 +792,7 @@ jobs:
           RUN_NUM="${{ github.run_number }}"
           # kver already encodes the family via LOCALVERSION - no duplication
           TARBALL="output/linux-${kver}-${BUILD_DATE}-r${RUN_NUM}.tar.gz"
-          tar czf "${TARBALL}" \
+          tar --owner=0 --group=0 -czf "${TARBALL}" \
             -C "${STAGE}" \
             "boot/Image-${kver}" \
             "boot/System.map-${kver}" \
@@ -913,7 +913,7 @@ jobs:
             Kernel version string: `<x.y.z>-velvet-<family>`
 
             ```bash
-            sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C /
+            sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C / --no-same-owner
             sudo vtlist
             # note the kernel version listed, then:
             sudo vtbuild <x.y.z>-velvet-<family>
@@ -922,7 +922,7 @@ jobs:
 
             Example for the mt81xx family (esche, oak):
             ```bash
-            sudo tar xzf linux-7.0.3-velvet-mt81xx-20260506-r47.tar.gz -C /
+            sudo tar xzf linux-7.0.3-velvet-mt81xx-20260506-r47.tar.gz -C / --no-same-owner
             sudo vtbuild 7.0.3-velvet-mt81xx
             sudo reboot
             ```
@@ -935,7 +935,7 @@ jobs:
             For non-velvet-os systems or manual installs:
 
             ```bash
-            sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C /
+            sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C / --no-same-owner
             KERN=$(cgpt find -t kernel /dev/mmcblk1 | head -1)
             sudo dd if=/boot/vmlinux.kpart-<kver> of="${KERN}" bs=4M
             sudo cgpt add -i "${KERN##*p}" -P 15 -T 1 -S 1 /dev/mmcblk1

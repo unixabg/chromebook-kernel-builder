@@ -653,7 +653,7 @@ jobs:
           BUILD_DATE=$(date +%Y%m%d)
           RUN_NUM="${{ github.run_number }}"
           TARBALL="output/linux-${kver}-${BUILD_DATE}-r${RUN_NUM}.tar.gz"
-          tar czf "${TARBALL}" \
+          tar --owner=0 --group=0 -czf "${TARBALL}" \
             -C "${STAGE}" \
             "boot/zImage-${kver}" \
             "boot/System.map-${kver}" \
@@ -789,7 +789,7 @@ jobs:
 
             1. Unpack the kernel and modules, and create its initrd:
                ```bash
-               sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C /
+               sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C / --no-same-owner
                sudo update-initramfs -c -k <kver>
                ```
             2. In `/boot/extlinux/extlinux.conf`, copy the `LABEL` block for

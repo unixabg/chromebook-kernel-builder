@@ -123,7 +123,7 @@ update-initramfs -c -k ${kver}
 
 # ── Package ───────────────────────────────────────────────────────────────────
 mkdir -p "${RESULT_DIR}"
-tar czf "${RESULT_DIR}/${kver}-${PLATFORM}.tar.gz" \
+tar --owner=0 --group=0 -czf "${RESULT_DIR}/${kver}-${PLATFORM}.tar.gz" \
     /boot/vmlinuz-${kver} \
     /boot/System.map-${kver} \
     /boot/config-${kver} \
