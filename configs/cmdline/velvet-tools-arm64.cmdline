@@ -1,0 +1,1 @@
+console=tty1 rootwait ro fsck.fix=yes fsck.repair=yes net.ifnames=0 noresume apparmor=0 quiet splash

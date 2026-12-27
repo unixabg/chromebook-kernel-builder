@@ -119,6 +119,10 @@ cp -v .config               "${BOOT}/config-${kver}"
 cp -v arch/arm64/boot/Image "${BOOT}/Image-${kver}"
 cp -v System.map            "${BOOT}/System.map-${kver}"
 
+# Used by vtbuild, which adds it after the root= it detects, so it must not
+# have a root= itself
+cp -v "${REPO_DIR}/configs/cmdline/velvet-tools-arm64.cmdline" "${BOOT}/cmdline-${kver}"
+
 # DTBs - derive vendor dir from platform name (mediatek-mt81xx -> mediatek)
 DTB_VENDOR=$(echo "$PLATFORM" | cut -d- -f1)
 mkdir -p "${BOOT}/dtb-${kver}"
@@ -206,6 +210,7 @@ tar --owner=0 --group=0 -czf "${TARBALL}" \
     "boot/Image-${kver}" \
     "boot/System.map-${kver}" \
     "boot/config-${kver}" \
+    "boot/cmdline-${kver}" \
     "boot/dtb-${kver}" \
     "boot/vmlinux.kpart-${kver}" \
     "lib/modules/${kver}"

@@ -252,6 +252,7 @@ chromebook-kernel-builder/
 │   │   ├── mediatek-mt8173.cmdline  ← Kernel cmdline for mt8173 (oak) family kpart
 │   │   ├── rockchip-gru.cmdline     ← Kernel cmdline for gru family kpart
 │   │   ├── qcom-trogdor.cmdline     ← Kernel cmdline for trogdor family kpart
+│   │   ├── velvet-tools-arm64.cmdline ← ARM64: shipped as /boot/cmdline-<kver> for vtbuild
 │   │   └── samsung-snow.cmdline, …  ← ARMHF: one per family (snow, peach, veyron, nyan)
 │   ├── platform/
 │   │   ├── stoney-ridge.cfg             ← AMD Stoneyridge (TREEYA360/GRUNT)
@@ -447,8 +448,9 @@ extract it to the root of your velvet-os install:
 sudo tar xzf linux-6.18.71-stb-cbm-velvet-mt81xx-<date>-r<N>.tar.gz -C / --no-same-owner
 ```
 
-This places the kernel Image, DTBs, modules, and kpart under `/boot` and
-`/lib/modules`.
+This places the kernel Image, DTBs, modules, kpart, and
+`/boot/cmdline-<kver>` (the kernel parameters for `vtbuild`) under `/boot`
+and `/lib/modules`.
 
 **2. Check what was installed:**
 
@@ -465,9 +467,10 @@ Look for the newly extracted kernel — it will appear as:
 sudo vtbuild 6.18.71-stb-cbm-velvet-mt81xx
 ```
 
-`vtbuild` rebuilds the signed kpart incorporating the correct cmdline
-(including `KERNEL_HASH` and `ipv6.disable=1`) and test-flashes it to
-the secondary kernel partition. If `init_gen_hook=y` is set in
+`vtbuild` rebuilds the signed kpart incorporating the correct cmdline (the
+root it detects, `/boot/cmdline-<kver>`, `/boot/cmdline-custom` if there is
+one, and `KERNEL_HASH`) and test-flashes it to the secondary kernel
+partition. If `init_gen_hook=y` is set in
 `/etc/velvettools/config` (the default), this step runs automatically
 after the tar extraction — you can skip it if so.
 

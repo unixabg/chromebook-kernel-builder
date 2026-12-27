@@ -714,6 +714,9 @@ jobs:
       # One cmdline per family: all velvet-os devices share the
       # same partition layout. A device needing different kernel
       # parameters needs its own platform value in hardware_map.conf.
+      # configs/cmdline/velvet-tools-arm64.cmdline is shipped as
+      # /boot/cmdline-<kver>, as in hexdump0815's readmes. vtbuild adds it
+      # after the root= it detects, so it must not have a root= itself.
       # --------------------------------------------------------
       - name: Package tar.gz
         env:
@@ -737,6 +740,7 @@ jobs:
           cp "${KSRC}/.config"               "${BOOT}/config-${kver}"
           cp "${KSRC}/arch/arm64/boot/Image" "${BOOT}/Image-${kver}"
           cp "${KSRC}/System.map"            "${BOOT}/System.map-${kver}"
+          cp configs/cmdline/velvet-tools-arm64.cmdline "${BOOT}/cmdline-${kver}"
 
           mkdir -p "${BOOT}/dtb-${kver}"
           # Derive DTS vendor subdir from platform: mediatek-mt81xx -> mediatek, qcom-trogdor -> qcom
@@ -797,6 +801,7 @@ jobs:
             "boot/Image-${kver}" \
             "boot/System.map-${kver}" \
             "boot/config-${kver}" \
+            "boot/cmdline-${kver}" \
             "boot/dtb-${kver}" \
             "boot/vmlinux.kpart-${kver}" \
             "lib/modules/${kver}"
