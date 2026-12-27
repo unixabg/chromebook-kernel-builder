@@ -83,11 +83,9 @@ make olddefconfig
 cp .config .config.hexdump-stage
 log "hexdump stage saved: .config.hexdump-stage"
 
-# hexdump0815's options set CONFIG_LOCALVERSION="-stb-<flavor>"; clear it
-# so the release is named <x.y.z>-velvet-<family> by the build's
-# LOCALVERSION alone, as on arm64.
-scripts/config --file .config --set-str LOCALVERSION ""
-make olddefconfig
+# hexdump0815's CONFIG_LOCALVERSION (e.g. "-stb-cbr") is kept, as on arm64:
+# the kernel is named <x.y.z>-stb-<flavor>-velvet-<family>, so the name
+# shows which flavor it was built from and follows his config if it changes.
 
 # Our own layers (optional): platform, then device family
 for frag in "${REPO_DIR}/configs/platform/${PLATFORM}.cfg" \

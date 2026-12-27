@@ -424,23 +424,27 @@ installation instructions.
 linux-<kver>-<date>-r<N>.tar.gz
 
 Example:
-linux-7.0.3-velvet-mt81xx-20260506-r47.tar.gz
+linux-6.18.71-stb-cbm-velvet-mt81xx-20261227-r180.tar.gz
 ```
 
-`<kver>` is the kernel release string (`uname -r`) and already encodes
-the family:
+`<kver>` is the kernel release string (`uname -r`). It is the version,
+hexdump0815's suffix for the flavor it was built from (`CONFIG_LOCALVERSION`
+in his config, e.g. `-stb-cbm`), and the family:
 ```
-<x.y.z>-velvet-<family>
+<x.y.z><hexdump0815 suffix>-velvet-<family>
 
-Example:
-7.0.3-velvet-mt81xx
+Examples:
+6.18.71-stb-cbm-velvet-mt81xx    (arm64)
+6.12.121-stb-cbr-velvet-veyron   (armhf)
 ```
+The suffix comes from his config as it is, so if he changes or drops it,
+the kernel names follow.
 
 **1. Download the tarball** from the [Releases](../../releases) page and
 extract it to the root of your velvet-os install:
 
 ```bash
-sudo tar xzf linux-7.0.3-velvet-mt81xx-<date>-r<N>.tar.gz -C / --no-same-owner
+sudo tar xzf linux-6.18.71-stb-cbm-velvet-mt81xx-<date>-r<N>.tar.gz -C / --no-same-owner
 ```
 
 This places the kernel Image, DTBs, modules, and kpart under `/boot` and
@@ -453,12 +457,12 @@ sudo vtlist
 ```
 
 Look for the newly extracted kernel — it will appear as:
-`7.0.3-velvet-mt81xx`
+`6.18.71-stb-cbm-velvet-mt81xx`
 
 **3. Build and flash the kpart:**
 
 ```bash
-sudo vtbuild 7.0.3-velvet-mt81xx
+sudo vtbuild 6.18.71-stb-cbm-velvet-mt81xx
 ```
 
 `vtbuild` rebuilds the signed kpart incorporating the correct cmdline

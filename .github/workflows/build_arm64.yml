@@ -909,21 +909,21 @@ jobs:
 
             ### Installation (velvet-os + velvet-tools)
 
-            Tarball naming: `linux-<kver>-<date>-r<N>.tar.gz` where `<kver>` is `<x.y.z>-velvet-<family>` - one tarball per device family; the FIT image carries all family DTBs and the bootloader selects the right one automatically
-            Kernel version string: `<x.y.z>-velvet-<family>`
+            Tarball naming: `linux-<kver>-<date>-r<N>.tar.gz` - one tarball per device family; the FIT image carries all family DTBs and the bootloader selects the right one automatically
+            Kernel version string (`<kver>`): `<x.y.z>` plus hexdump0815's suffix for the flavor (e.g. `-stb-cbm`, from his config) plus `-velvet-<family>`, e.g. `6.18.71-stb-cbm-velvet-mt81xx`
 
             ```bash
             sudo tar xzf linux-<kver>-<date>-r<N>.tar.gz -C / --no-same-owner
             sudo vtlist
             # note the kernel version listed, then:
-            sudo vtbuild <x.y.z>-velvet-<family>
+            sudo vtbuild <kver>
             sudo reboot
             ```
 
             Example for the mt81xx family (esche, oak):
             ```bash
-            sudo tar xzf linux-7.0.3-velvet-mt81xx-20260506-r47.tar.gz -C / --no-same-owner
-            sudo vtbuild 7.0.3-velvet-mt81xx
+            sudo tar xzf linux-6.18.71-stb-cbm-velvet-mt81xx-20261227-r180.tar.gz -C / --no-same-owner
+            sudo vtbuild 6.18.71-stb-cbm-velvet-mt81xx
             sudo reboot
             ```
 
